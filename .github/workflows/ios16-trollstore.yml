@@ -109,7 +109,10 @@ jobs:
       - name: Run unit tests
         run: mise run test ios-simulator
 
-      - name: Archive ad-hoc signed iOS app
+      - name: Install TrollStore signing tool
+        run: brew install ldid
+
+      - name: Archive iOS app without Xcode signing
         run: |
           xcodebuild archive \
             -workspace Piper.xcworkspace \
@@ -119,11 +122,50 @@ jobs:
             -archivePath "$RUNNER_TEMP/Piper.xcarchive" \
             IPHONEOS_DEPLOYMENT_TARGET=16.4 \
             CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY=- \
-            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             DEVELOPMENT_TEAM= \
             PROVISIONING_PROFILE_SPECIFIER=
+
+      - name: Sign app binaries for TrollStore
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/Piper.xcarchive/Products/Applications/Piper.app"
+          EXT="$APP/PlugIns/PiperTTS.appex"
+          test -d "$APP"
+          test -d "$EXT"
+
+          cat > "$RUNNER_TEMP/app-entitlements.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.application-groups</key>
+            <array><string>group.pipertts.data</string></array>
+            <key>com.apple.security.network.client</key><true/>
+            <key>inter-app-audio</key><true/>
+          </dict></plist>
+          PLIST
+          cat > "$RUNNER_TEMP/extension-entitlements.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.application-groups</key>
+            <array><string>group.pipertts.data</string></array>
+            <key>inter-app-audio</key><true/>
+          </dict></plist>
+          PLIST
+
+          find "$APP" -type f -print0 | while IFS= read -r -d '' BINARY; do
+            if file -b "$BINARY" | grep -q 'Mach-O'; then
+              ldid -S "$BINARY"
+            fi
+          done
+          ldid -S"$RUNNER_TEMP/app-entitlements.plist" "$APP/Piper"
+          ldid -S"$RUNNER_TEMP/extension-entitlements.plist" "$EXT/PiperTTS"
+          ldid -e "$APP/Piper" > "$RUNNER_TEMP/verified-app-entitlements.plist"
+          ldid -e "$EXT/PiperTTS" > "$RUNNER_TEMP/verified-extension-entitlements.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$RUNNER_TEMP/verified-app-entitlements.plist")" = "group.pipertts.data"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$RUNNER_TEMP/verified-extension-entitlements.plist")" = "group.pipertts.data"
 
       - name: Verify deployment target and package IPA
         run: |
@@ -138,19 +180,14 @@ jobs:
           xcrun vtool -show-build "$EXT/PiperTTS" | tee "$RUNNER_TEMP/pipertts-build-version.txt"
           grep -Eq 'minos 16\.4' "$RUNNER_TEMP/piper-build-version.txt"
           grep -Eq 'minos 16\.4' "$RUNNER_TEMP/pipertts-build-version.txt"
-          codesign --verify --deep --strict "$APP"
-          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/app-entitlements.plist" 2>/dev/null
-          codesign -d --entitlements :- "$EXT" > "$RUNNER_TEMP/extension-entitlements.plist" 2>/dev/null
-          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$RUNNER_TEMP/app-entitlements.plist")" = "group.pipertts.data"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$RUNNER_TEMP/extension-entitlements.plist")" = "group.pipertts.data"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$APP" "$RUNNER_TEMP/ipa/Payload/Piper.app"
-          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/Piper-ios16.4-adhoc.ipa" Payload)
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/Piper-ios16.4-TrollStore.ipa" Payload)
 
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
           name: Piper-ios16.4-TrollStore
-          path: Piper-ios16.4-adhoc.ipa
+          path: Piper-ios16.4-TrollStore.ipa
           if-no-files-found: error
           retention-days: 7

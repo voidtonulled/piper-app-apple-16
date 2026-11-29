@@ -118,14 +118,16 @@ This fork lowers the iOS deployment target and uses SwiftUI's older
 iOS 16. The system speech-provider API used for Piper's system-wide voices is
 available from iOS 16, but this compatibility build is experimental.
 
-To build an ad-hoc-signed IPA without a provisioning profile for TrollStore,
+To build a TrollStore-signed IPA without a provisioning profile,
 run the **Experimental iOS 16.4 TrollStore IPA** workflow from the Actions tab.
 Download the
 `Piper-ios16.4-TrollStore` artifact from the completed workflow and install the
 IPA with TrollStore. This artifact is not suitable for App Store or normal
-provisioned-device installation. The workflow verifies ONNX Runtime 1.22.0 from
-Microsoft's NuGet package and uses its iOS XCFramework to avoid the upstream
-binary-download endpoint's invalid TLS certificate.
+provisioned-device installation. Xcode archives without signing, then the
+workflow applies TrollStore-compatible `ldid` signatures with the required app
+group entitlements. It verifies ONNX Runtime 1.22.0 from Microsoft's NuGet
+package and uses its iOS XCFramework to avoid the upstream binary-download
+endpoint's invalid TLS certificate.
 
 ---
 
