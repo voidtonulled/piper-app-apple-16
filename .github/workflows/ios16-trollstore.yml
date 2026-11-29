@@ -25,6 +25,84 @@ jobs:
 
       - name: Resolve dependencies and generate workspace
         run: |
+          set -euo pipefail
+
+          ORT_VERSION=1.22.0
+          ORT_COMMIT=f217402897f40ebba457e2421bc0a4702771968e
+          NUGET_SHA512=cdbddeaa42fa8473c6cd9800aecb931fd556754b38a2829324705717a6597d0b0fbf332875a004bf7bbaf73c2da8abb0509fc33dcf22fae2a8c97333770aab3e
+          NUGET="$RUNNER_TEMP/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
+          NUGET_CONTENTS="$RUNNER_TEMP/onnxruntime-nuget"
+          PIPER1="$RUNNER_TEMP/piper1-gpl-spm"
+
+          PINNED_VERSION="$(python3 -c 'import json; print(next(p["state"]["version"] for p in json.load(open("Package.resolved"))["pins"] if p["identity"] == "piper1-gpl-spm"))')"
+          PINNED_REVISION="$(python3 -c 'import json; print(next(p["state"]["revision"] for p in json.load(open("Package.resolved"))["pins"] if p["identity"] == "piper1-gpl-spm"))')"
+          test "$PINNED_VERSION" = "0.1.25"
+
+          curl --fail --location --retry 3 \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg" \
+            --output "$NUGET"
+          echo "$NUGET_SHA512  $NUGET" | shasum -a 512 --check
+          mkdir -p "$NUGET_CONTENTS"
+          unzip -q "$NUGET" \
+            "runtimes/ios/native/onnxruntime.xcframework.zip" \
+            "Microsoft.ML.OnnxRuntime.nuspec" \
+            "LICENSE" \
+            -d "$NUGET_CONTENTS"
+          grep -Fq "commit=\"$ORT_COMMIT\"" "$NUGET_CONTENTS/Microsoft.ML.OnnxRuntime.nuspec"
+
+          git clone https://github.com/piper-tts-apps/piper1-gpl-spm.git "$PIPER1"
+          git -C "$PIPER1" checkout "$PINNED_REVISION"
+          unzip -q \
+            "$NUGET_CONTENTS/runtimes/ios/native/onnxruntime.xcframework.zip" \
+            -d "$PIPER1"
+          cp "$NUGET_CONTENTS/LICENSE" "$PIPER1/onnxruntime.LICENSE"
+          python3 - "$PIPER1/Package.swift" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          manifest = pathlib.Path(sys.argv[1])
+          source = manifest.read_text()
+          pattern = re.compile(
+              r'\.binaryTarget\(name: "onnxruntime",\s*'
+              r'url: "https://download\.onnxruntime\.ai/pod-archive-onnxruntime-c-1\.22\.0\.zip",\s*'
+              r'// SHA256 checksum\s*'
+              r'checksum: "90d9de5a139087a6b05a18125d01d01d198820e1731e6f0f11b38749b2ab181f"\)'
+          )
+          patched, count = pattern.subn(
+              '.binaryTarget(name: "onnxruntime", path: "onnxruntime.xcframework")',
+              source,
+          )
+          if count != 1:
+              raise SystemExit(f"Expected exactly one pinned ONNX binary target; found {count}")
+          manifest.write_text(patched)
+          PY
+
+          git -C "$PIPER1" config user.name "GitHub Actions"
+          git -C "$PIPER1" config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C "$PIPER1" add Package.swift onnxruntime.LICENSE
+          git -C "$PIPER1" add -f onnxruntime.xcframework
+          git -C "$PIPER1" commit -m "Use verified NuGet ONNX Runtime binary"
+          PATCHED_REVISION="$(git -C "$PIPER1" rev-parse HEAD)"
+          git -C "$PIPER1" tag --force "$PINNED_VERSION" "$PATCHED_REVISION"
+
+          swift package config set-mirror \
+            --original-url https://github.com/piper-tts-apps/piper1-gpl-spm.git \
+            --mirror-url "file://$PIPER1"
+          python3 - Package.resolved "$PATCHED_REVISION" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          lockfile = pathlib.Path(sys.argv[1])
+          resolved = json.loads(lockfile.read_text())
+          pins = [pin for pin in resolved["pins"] if pin["identity"] == "piper1-gpl-spm"]
+          if len(pins) != 1:
+              raise SystemExit(f"Expected one piper1-gpl-spm lock entry; found {len(pins)}")
+          pins[0]["state"]["revision"] = sys.argv[2]
+          lockfile.write_text(json.dumps(resolved, indent=2) + "\n")
+          PY
+
           mise run install
           mise run generate
 

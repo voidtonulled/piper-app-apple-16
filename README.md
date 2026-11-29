@@ -123,7 +123,9 @@ run the **Experimental iOS 16.4 TrollStore IPA** workflow from the Actions tab.
 Download the
 `Piper-ios16.4-TrollStore` artifact from the completed workflow and install the
 IPA with TrollStore. This artifact is not suitable for App Store or normal
-provisioned-device installation.
+provisioned-device installation. The workflow verifies ONNX Runtime 1.22.0 from
+Microsoft's NuGet package and uses its iOS XCFramework to avoid the upstream
+binary-download endpoint's invalid TLS certificate.
 
 ---
 
