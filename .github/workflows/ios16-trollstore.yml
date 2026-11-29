@@ -1,0 +1,78 @@
+name: Experimental iOS 16.4 TrollStore IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install project tools
+        uses: jdx/mise-action@v5.2.8
+
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_26.3.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app
+          fi
+          xcodebuild -version
+
+      - name: Resolve dependencies and generate workspace
+        run: |
+          mise run install
+          mise run generate
+
+      - name: Run unit tests
+        run: mise run test ios-simulator
+
+      - name: Archive ad-hoc signed iOS app
+        run: |
+          xcodebuild archive \
+            -workspace Piper.xcworkspace \
+            -scheme Piper \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Piper.xcarchive" \
+            IPHONEOS_DEPLOYMENT_TARGET=16.4 \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER=
+
+      - name: Verify deployment target and package IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/Piper.xcarchive/Products/Applications/Piper.app"
+          EXT="$APP/PlugIns/PiperTTS.appex"
+          test -d "$APP"
+          test -d "$EXT"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")" = "16.4"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$EXT/Info.plist")" = "16.4"
+          xcrun vtool -show-build "$APP/Piper" | tee "$RUNNER_TEMP/piper-build-version.txt"
+          xcrun vtool -show-build "$EXT/PiperTTS" | tee "$RUNNER_TEMP/pipertts-build-version.txt"
+          grep -Eq 'minos 16\.4' "$RUNNER_TEMP/piper-build-version.txt"
+          grep -Eq 'minos 16\.4' "$RUNNER_TEMP/pipertts-build-version.txt"
+          codesign --verify --deep --strict "$APP"
+          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/app-entitlements.plist" 2>/dev/null
+          codesign -d --entitlements :- "$EXT" > "$RUNNER_TEMP/extension-entitlements.plist" 2>/dev/null
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$RUNNER_TEMP/app-entitlements.plist")" = "group.pipertts.data"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$RUNNER_TEMP/extension-entitlements.plist")" = "group.pipertts.data"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/Piper.app"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/Piper-ios16.4-adhoc.ipa" Payload)
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Piper-ios16.4-TrollStore
+          path: Piper-ios16.4-adhoc.ipa
+          if-no-files-found: error
+          retention-days: 7

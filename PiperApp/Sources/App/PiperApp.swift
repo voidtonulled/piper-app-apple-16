@@ -47,9 +47,9 @@ struct PiperApp: App {
         .defaultPosition(.center)
         .windowResizability(.contentSize)
         #elseif os(iOS)
-        WindowGroup {
+        WindowGroup(content: {
             mainContent
-        }
+        })
         #endif
     }
 }

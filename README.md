@@ -24,7 +24,7 @@
 
 ## System Requirements
 
-* iOS 18.0+
+* iOS 16.4+ (experimental fork target; upstream releases target iOS 18.0+)
 * macOS 13.3+
 * Xcode 26+
 * `mise`
@@ -108,6 +108,22 @@ open Piper.xcworkspace
 3. Configure code signing for:
    * `Piper`
    * `PiperTTS`
+
+---
+
+## Experimental iOS 16.4 TrollStore build
+
+This fork lowers the iOS deployment target and uses SwiftUI's older
+`WindowGroup(content:)` initializer to avoid a SwiftUI symbol unavailable on
+iOS 16. The system speech-provider API used for Piper's system-wide voices is
+available from iOS 16, but this compatibility build is experimental.
+
+To build an ad-hoc-signed IPA without a provisioning profile for TrollStore,
+run the **Experimental iOS 16.4 TrollStore IPA** workflow from the Actions tab.
+Download the
+`Piper-ios16.4-TrollStore` artifact from the completed workflow and install the
+IPA with TrollStore. This artifact is not suitable for App Store or normal
+provisioned-device installation.
 
 ---
 
